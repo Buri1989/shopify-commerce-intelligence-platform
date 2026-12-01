@@ -230,6 +230,14 @@ KMS outage past the client's own three tries is a 500 too.
 Rejected: **delete the keys and answer "must authorize"**: wipes the evidence of tampering and turns
 an attack into a routine reinstall; a KMS 503 class with no caller to tell it apart.
 
+**(Boris, decision 31)** A KMS answer without the plain or the encrypted key throws an `Error`
+naming the store and the missing field, a 500. AWS's client types mark both fields optional; KMS
+leaves `Plaintext` out only for a request that names a recipient enclave, which the app never sends.
+
+Rejected: **trusting the type with `!`**: a missing value would fail deeper as a `TypeError` naming
+neither KMS nor the store. **A zod schema for the answer**: AWS's client already types the answer,
+so a schema checks the same two fields with more code.
+
 **(Boris, decision 29)** Each KMS call is limited to 3 seconds per try; with three tries, an outage
 fails in about 10 seconds.
 
@@ -244,6 +252,14 @@ spec of `KmsDataKeyClient` replaces AWS's client.
 Rejected: **a real key from the laptop**: no local install would use it, and the app would need an
 AWS login to start. **A KMS look-alike container**: a new tool in every e2e run that may differ from
 KMS.
+
+**(Boris, decision 30)** `TOKEN_ENCRYPTION_KEY_ARN` must have the shape of a KMS key ARN,
+`arn:aws:kms:<region>:<account>:key/<id>`. An alias ARN, a bare key id or a typo stops the app at
+start, so decision 21's rule, the key itself and never an alias, holds from the first second. The
+local stand-in is a key ARN of zeros.
+
+Rejected: **any non-empty text**, as the Shopify settings: an alias or a typo would pass the start
+check and surface only at the first install, or work silently through an alias.
 
 ### 4.6 Logs and answers
 
@@ -319,7 +335,7 @@ src/stores/             stores.repository.ts          installStore's encrypt ste
 src/installation/       installation.service.ts       installation.module.ts
 src/access-tokens/      access-tokens.service.ts      access-tokens.module.ts
 .env.example            TOKEN_ENCRYPTION_KEY_ARN
-test/                   e2e-setup.ts   fake-kms-data-key-client.ts   credentials-rows.ts
+test/                   e2e-setup.ts   kms-data-keys.ts   fake-kms-data-key-client.ts   credentials-rows.ts
                         installation-rows.ts   installation.e2e-spec.ts   access-tokens.e2e-spec.ts
                         stores.repository.e2e-spec.ts   tenant-isolation.e2e-spec.ts
                         secret-leaks.e2e-spec.ts
@@ -421,6 +437,7 @@ The ERD in the Task 2.2 design doc changes with each deploy; `erd.spec.ts` fails
 | --- | --- | --- |
 | no row, or a row without an encrypted data key | `StoreMustAuthorizeError` | 409 |
 | wrong label, changed value, KMS refusal | `Error` naming the store | 500 |
+| KMS answer without a key | `Error` naming the store and the field | 500 |
 | KMS unreachable after three tries | `Error` from AWS's client | 500 |
 
 ### 5.7 The check on the deployed app
@@ -439,7 +456,9 @@ Each `GenerateDataKey` and `Decrypt` shows the app's task role and `encryptionCo
 ### 5.8 What the specs prove
 
 - `kms-data-key-client.spec.ts`: the exact `GenerateDataKey` and `Decrypt` requests (key ARN, key
-  spec, encryption context); the plain key and the base64 encrypted key returned.
+  spec, encryption context); the plain key and the base64 encrypted key returned; the plain key
+  returned over KMS's own bytes, so zeroing it leaves no copy; an answer without a key refused with
+  the store named.
 - `token-encryption.service.spec.ts`: a round trip for both tokens; a fresh data key and fresh
   starting values on every call; another store's id, a changed value and a changed data key
   refused with the store named; the plain data key zeroed.

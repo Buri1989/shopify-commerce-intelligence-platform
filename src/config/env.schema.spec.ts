@@ -1,3 +1,4 @@
+import { KMS_KEY_ARN } from '../../test/kms-data-keys.js';
 import { validateEnv, validateMigrationEnv } from './env.schema.js';
 
 const requiredDatabaseVariables = {
@@ -15,8 +16,7 @@ const requiredShopifyVariables = {
 };
 
 const requiredEncryptionVariables = {
-  TOKEN_ENCRYPTION_KEY_ARN:
-    'arn:aws:kms:eu-north-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab',
+  TOKEN_ENCRYPTION_KEY_ARN: KMS_KEY_ARN,
 };
 
 const requiredAppVariables = {
