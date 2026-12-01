@@ -15,3 +15,5 @@ process.env.SHOPIFY_CALLBACK_URL =
   'https://api.example.test/installation/callback';
 process.env.SHOPIFY_CLIENT_SECRET = 'test-client-secret';
 process.env.COOKIE_SECRET = 'test-cookie-secret';
+process.env.TOKEN_ENCRYPTION_KEY_ARN =
+  'arn:aws:kms:eu-north-1:111122223333:key/0000aaaa-0000-0000-0000-000000000000';

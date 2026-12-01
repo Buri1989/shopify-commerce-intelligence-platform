@@ -14,9 +14,15 @@ const requiredShopifyVariables = {
   COOKIE_SECRET: 'cookie-secret',
 };
 
+const requiredEncryptionVariables = {
+  TOKEN_ENCRYPTION_KEY_ARN:
+    'arn:aws:kms:eu-north-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab',
+};
+
 const requiredAppVariables = {
   ...requiredDatabaseVariables,
   ...requiredShopifyVariables,
+  ...requiredEncryptionVariables,
 };
 
 describe('validateEnv', () => {
@@ -85,6 +91,12 @@ describe('validateEnv', () => {
     ['SHOPIFY_CALLBACK_URL', 'not-a-url'],
     ['SHOPIFY_CLIENT_SECRET', ''],
     ['COOKIE_SECRET', ''],
+    ['TOKEN_ENCRYPTION_KEY_ARN', ''],
+    [
+      'TOKEN_ENCRYPTION_KEY_ARN',
+      'arn:aws:kms:eu-north-1:111122223333:alias/commerce-intelligence-dev/store-tokens',
+    ],
+    ['TOKEN_ENCRYPTION_KEY_ARN', '1234abcd-12ab-34cd-56ef-1234567890ab'],
   ])('rejects an invalid %s and names it in the error', (name, value) => {
     expect(() =>
       validateEnv({ ...requiredAppVariables, [name]: value }),
@@ -103,7 +115,7 @@ describe('validateEnv', () => {
 });
 
 describe('validateMigrationEnv', () => {
-  it('starts without the Shopify settings, which the migration never uses', () => {
+  it('starts without the app-only settings, which the migration never uses', () => {
     expect(validateMigrationEnv(requiredDatabaseVariables)).toEqual({
       NODE_ENV: 'development',
       LOG_LEVEL: 'info',
@@ -113,7 +125,7 @@ describe('validateMigrationEnv', () => {
     });
   });
 
-  it('leaves the Shopify settings out of what it returns', () => {
+  it('leaves the app-only settings out of what it returns', () => {
     expect(validateMigrationEnv(requiredAppVariables)).toEqual(
       validateMigrationEnv(requiredDatabaseVariables),
     );

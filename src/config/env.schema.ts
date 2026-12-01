@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+const KMS_KEY_ARN_PATTERN = /^arn:aws:kms:[a-z0-9-]+:\d{12}:key\/[0-9a-f-]+$/;
+
 const migrationEnvSchema = z.object({
   NODE_ENV: z
     .enum(['development', 'test', 'production'])
@@ -25,6 +27,12 @@ const envSchema = z.object({
   SHOPIFY_CALLBACK_URL: z.url(),
   SHOPIFY_CLIENT_SECRET: z.string().min(1),
   COOKIE_SECRET: z.string().min(1),
+  TOKEN_ENCRYPTION_KEY_ARN: z
+    .string()
+    .regex(
+      KMS_KEY_ARN_PATTERN,
+      'must be the ARN of a KMS key, arn:aws:kms:<region>:<account>:key/<id>, never an alias',
+    ),
 });
 
 export type MigrationEnv = z.infer<typeof migrationEnvSchema>;
