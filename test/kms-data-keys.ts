@@ -28,6 +28,6 @@ export function createDecryptAnswer(): Required<
   return { Plaintext: createPlainDataKey() };
 }
 
-function createPlainDataKey(): Uint8Array {
+export function createPlainDataKey(): Uint8Array {
   return Uint8Array.from(randomBytes(DATA_KEY_BYTES));
 }

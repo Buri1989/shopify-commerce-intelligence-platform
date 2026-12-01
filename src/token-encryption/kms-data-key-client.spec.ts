@@ -44,7 +44,7 @@ describe('KmsDataKeyClient', () => {
       send.mockResolvedValue(answer);
 
       expect(await client.generateDataKey(STORE_ID)).toStrictEqual({
-        plainDataKey: Buffer.from(answer.Plaintext),
+        plainDataKey: answer.Plaintext,
         encryptedDataKey: ENCRYPTED_DATA_KEY_BASE64,
       });
     });
@@ -96,7 +96,7 @@ describe('KmsDataKeyClient', () => {
 
       expect(
         await client.decryptDataKey(STORE_ID, ENCRYPTED_DATA_KEY_BASE64),
-      ).toStrictEqual(Buffer.from(answer.Plaintext));
+      ).toStrictEqual(answer.Plaintext);
     });
 
     it('returns the plain key over the bytes KMS answered, so zeroing it leaves no copy', async () => {

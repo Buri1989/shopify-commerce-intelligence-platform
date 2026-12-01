@@ -5,7 +5,7 @@ import {
 } from '@aws-sdk/client-kms';
 import type { Env } from '../config/env.schema.js';
 
-export type DataKey = { plainDataKey: Buffer; encryptedDataKey: string };
+export type DataKey = { plainDataKey: Uint8Array; encryptedDataKey: string };
 
 export class KmsDataKeyClient {
   constructor(
@@ -14,6 +14,7 @@ export class KmsDataKeyClient {
   ) {}
 
   async generateDataKey(storeId: number): Promise<DataKey> {
+    const request = `GenerateDataKey for store ${storeId}`;
     const answer = await this.kms.send(
       new GenerateDataKeyCommand({
         KeyId: this.settings.TOKEN_ENCRYPTION_KEY_ARN,
@@ -22,13 +23,9 @@ export class KmsDataKeyClient {
       }),
     );
     return {
-      plainDataKey: requireAnswerBytes(
-        answer.Plaintext,
-        `GenerateDataKey for store ${storeId} without Plaintext`,
-      ),
-      encryptedDataKey: requireAnswerBytes(
-        answer.CiphertextBlob,
-        `GenerateDataKey for store ${storeId} without CiphertextBlob`,
+      plainDataKey: requireAnswerField(answer.Plaintext, 'Plaintext', request),
+      encryptedDataKey: Buffer.from(
+        requireAnswerField(answer.CiphertextBlob, 'CiphertextBlob', request),
       ).toString('base64'),
     };
   }
@@ -36,7 +33,7 @@ export class KmsDataKeyClient {
   async decryptDataKey(
     storeId: number,
     encryptedDataKey: string,
-  ): Promise<Buffer> {
+  ): Promise<Uint8Array> {
     const answer = await this.kms.send(
       new DecryptCommand({
         CiphertextBlob: Buffer.from(encryptedDataKey, 'base64'),
@@ -44,19 +41,23 @@ export class KmsDataKeyClient {
         EncryptionContext: { storeId: String(storeId) },
       }),
     );
-    return requireAnswerBytes(
+    return requireAnswerField(
       answer.Plaintext,
-      `Decrypt for store ${storeId} without Plaintext`,
+      'Plaintext',
+      `Decrypt for store ${storeId}`,
     );
   }
 }
 
-function requireAnswerBytes(
-  bytes: Uint8Array | undefined,
-  missing: string,
-): Buffer {
-  if (bytes === undefined) {
-    throw new Error(`KMS answered ${missing}. Check the request sent to KMS.`);
+function requireAnswerField(
+  value: Uint8Array | undefined,
+  field: string,
+  request: string,
+): Uint8Array {
+  if (value === undefined) {
+    throw new Error(
+      `KMS answered ${request} without ${field}. Check the request sent to KMS.`,
+    );
   }
-  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return value;
 }

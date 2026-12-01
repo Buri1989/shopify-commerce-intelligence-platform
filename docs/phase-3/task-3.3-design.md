@@ -238,6 +238,33 @@ Rejected: **trusting the type with `!`**: a missing value would fail deeper as a
 neither KMS nor the store. **A zod schema for the answer**: AWS's client already types the answer,
 so a schema checks the same two fields with more code.
 
+**(Boris, decision 32)** A failure at either step of `decryptStoreTokens` throws one `Error` naming
+the store, with the original error as its cause: a KMS refusal, KMS unreachable after three tries, a
+KMS answer without a key, or AES-GCM refusing a token.
+
+Rejected: **the AES step only**: KMS's own errors do not name the store. **The AES step plus KMS
+refusals picked by class**: a list of AWS error classes to keep, only to tell "refused" from
+"unreachable", both a 500.
+
+**(Boris, decision 34)** The plain data key is overwritten with zeros in a `finally`, when
+encrypting and when decrypting, so it is zeroed also when a step fails.
+
+Rejected: **zeroing on success only**: a refused decryption, the path a changed or copied row takes,
+would leave the plain key in memory until Node frees it.
+
+**(Boris, decision 35)** `KmsDataKeyClient` returns the plain key as KMS's own `Uint8Array`: the
+check on the answer does one thing, and zeroing the key leaves no copy.
+
+Rejected: **a `Buffer` view over KMS's bytes**: a second step for a type the AES code does not need.
+**A copy, then KMS's bytes zeroed**: two copies of the key for a moment.
+
+**(Boris, decision 36)** `StoreTokenCipher` holds a store's plain data key and label and encrypts or
+decrypts one token in the §5.2 layout; `TokenEncryptionService` keeps the KMS calls, the zeroing and
+the error.
+
+Rejected: **the AES layout inside the service**: two reasons to change in one file, and the key and
+the store id passed together into every call.
+
 **(Boris, decision 29)** Each KMS call is limited to 3 seconds per try; with three tries, an outage
 fails in about 10 seconds.
 
@@ -327,6 +354,7 @@ either way.
 ```text
 src/token-encryption/   token-encryption.module.ts    TokenEncryptionModule
                         token-encryption.service.ts   TokenEncryptionService, StoreTokens, EncryptedStoreTokens
+                        store-token-cipher.ts         StoreTokenCipher
                         kms-data-key-client.ts        KmsDataKeyClient, DataKey, KMS_CLIENT
 src/config/             env.schema.ts                 TOKEN_ENCRYPTION_KEY_ARN
 src/database/schema/    store-credentials.ts          the three encrypted columns
@@ -361,7 +389,7 @@ Each source file has its unit spec beside it.
 2. Each token: 12 random bytes as the starting value; AES-256-GCM with the plain data key and the
    store id as the label; stored as base64 of starting value, then check value (16 bytes), then
    encrypted text.
-3. The plain data key is overwritten with zeros.
+3. The plain data key is overwritten with zeros, also when a step fails.
 4. Returns `{ encryptedDataKey, encryptedAccessToken, encryptedRefreshToken }`.
 
 `decryptStoreTokens(storeId, encrypted)`:
@@ -370,11 +398,12 @@ Each source file has its unit spec beside it.
    `CiphertextBlob`, the same `EncryptionContext` and `KeyId` the setting's ARN.
 2. Each token unpacked and decrypted with the store id as the label; AES-GCM refuses a changed
    value or another store's label.
-3. The plain data key is overwritten with zeros.
+3. The plain data key is overwritten with zeros, also when a step fails.
 4. Returns `{ accessToken, refreshToken }`.
 
-A refusal at step 1 or 2 throws `Error`: "The keys of store <id> could not be decrypted. …", with the
-original error as its cause (§4.5, decision 28).
+A refusal at step 1 or 2 throws `Error`: "The keys of store <id> could not be decrypted. Check the
+cause: KMS failed, or a stored value was changed or copied from another store.", with the original
+error as its cause (§4.5, decisions 28 and 32; the wording is decision 33).
 
 `KMS_CLIENT` is AWS's `KMSClient`, created in `TokenEncryptionModule` with a request limit of 3
 seconds and the client's own three tries (decision 29); the region comes from the task's
@@ -440,6 +469,9 @@ The ERD in the Task 2.2 design doc changes with each deploy; `erd.spec.ts` fails
 | KMS answer without a key | `Error` naming the store and the field | 500 |
 | KMS unreachable after three tries | `Error` from AWS's client | 500 |
 
+When decrypting, the errors of the last two rows reach the caller as the cause of the `Error` naming
+the store (decision 32).
+
 ### 5.7 The check on the deployed app
 
 1. Boris installs the app on `commerce-intelligence-dev-1` and `commerce-intelligence-dev-2`; the
@@ -459,9 +491,12 @@ Each `GenerateDataKey` and `Decrypt` shows the app's task role and `encryptionCo
   spec, encryption context); the plain key and the base64 encrypted key returned; the plain key
   returned over KMS's own bytes, so zeroing it leaves no copy; an answer without a key refused with
   the store named.
-- `token-encryption.service.spec.ts`: a round trip for both tokens; a fresh data key and fresh
-  starting values on every call; another store's id, a changed value and a changed data key
-  refused with the store named; the plain data key zeroed.
+- `token-encryption.service.spec.ts`: a round trip for both tokens; a fresh data key on every call;
+  tokens copied from another store and a changed data key refused with the store named; a KMS
+  failure refused with the store named and the KMS error as its cause; the plain data key zeroed,
+  also after a refused decryption.
+- `store-token-cipher.spec.ts`: a round trip; fresh starting values on every call; a changed value
+  and another store's label refused.
 - `store-credentials.spec.ts`: the columns and types of §4.4.
 - `stores.repository.e2e-spec.ts`: `installStore` calls the step with the new store's id inside the
   transaction; a failing step writes nothing; a row without an encrypted data key reads as none;
