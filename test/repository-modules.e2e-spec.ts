@@ -8,6 +8,7 @@ import { ShopifyProductVariantsRetriever } from '../src/retrieval/shopify-produc
 import { ShopifyProductsRetriever } from '../src/retrieval/shopify-products-retriever.js';
 import { ShopifyShopRetriever } from '../src/retrieval/shopify-shop-retriever.js';
 import { StoresRepository } from '../src/stores/stores.repository.js';
+import { TokenEncryptionService } from '../src/token-encryption/token-encryption.service.js';
 import { createTestApp } from './create-test-app.js';
 
 describe('repository modules (e2e)', () => {
@@ -58,6 +59,12 @@ describe('repository modules (e2e)', () => {
   it('hands out the orders retriever', () => {
     expect(app.get(ShopifyOrdersRetriever)).toBeInstanceOf(
       ShopifyOrdersRetriever,
+    );
+  });
+
+  it('hands out the token encryption service', () => {
+    expect(app.get(TokenEncryptionService)).toBeInstanceOf(
+      TokenEncryptionService,
     );
   });
 });

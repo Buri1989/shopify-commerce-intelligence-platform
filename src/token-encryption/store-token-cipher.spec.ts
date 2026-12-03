@@ -1,4 +1,4 @@
-import { createPlainDataKey } from '../../test/kms-data-keys.js';
+import { createTokenEncryptionKey } from '../../test/token-encryption-keys.js';
 import { StoreTokenCipher } from './store-token-cipher.js';
 
 const STORE_ID = 7;
@@ -7,8 +7,8 @@ const TOKEN = 'access-token';
 const REFUSED_MESSAGE = 'Unsupported state or unable to authenticate data';
 
 describe('StoreTokenCipher', () => {
-  const plainDataKey = createPlainDataKey();
-  const cipher = new StoreTokenCipher(plainDataKey, STORE_ID);
+  const key = Buffer.from(createTokenEncryptionKey(), 'base64');
+  const cipher = new StoreTokenCipher(key, STORE_ID);
 
   it('decrypts what it encrypted', () => {
     expect(cipher.decrypt(cipher.encrypt(TOKEN))).toBe(TOKEN);
@@ -28,7 +28,7 @@ describe('StoreTokenCipher', () => {
   });
 
   it("refuses a value encrypted under another store's label", () => {
-    const otherStoreCipher = new StoreTokenCipher(plainDataKey, OTHER_STORE_ID);
+    const otherStoreCipher = new StoreTokenCipher(key, OTHER_STORE_ID);
 
     expect(() => cipher.decrypt(otherStoreCipher.encrypt(TOKEN))).toThrow(
       REFUSED_MESSAGE,

@@ -10,6 +10,7 @@ import { OrdersModule } from './orders/orders.module.js';
 import { ProductsModule } from './products/products.module.js';
 import { RetrievalModule } from './retrieval/retrieval.module.js';
 import { StoresModule } from './stores/stores.module.js';
+import { TokenEncryptionModule } from './token-encryption/token-encryption.module.js';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { StoresModule } from './stores/stores.module.js';
     AccessTokensModule,
     RetrievalModule,
     InstallationModule,
+    TokenEncryptionModule,
   ],
   controllers: [],
   providers: [{ provide: APP_FILTER, useClass: AllExceptionsFilter }],

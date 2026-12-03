@@ -1,5 +1,7 @@
-import { KMS_KEY_ARN } from '../../test/kms-data-keys.js';
+import { createTokenEncryptionKey } from '../../test/token-encryption-keys.js';
 import { validateEnv, validateMigrationEnv } from './env.schema.js';
+
+const SIXTEEN_BYTE_KEY = Buffer.alloc(16).toString('base64');
 
 const requiredDatabaseVariables = {
   DB_HOST: 'db.internal',
@@ -16,7 +18,7 @@ const requiredShopifyVariables = {
 };
 
 const requiredEncryptionVariables = {
-  TOKEN_ENCRYPTION_KEY_ARN: KMS_KEY_ARN,
+  TOKEN_ENCRYPTION_KEY: createTokenEncryptionKey(),
 };
 
 const requiredAppVariables = {
@@ -91,12 +93,9 @@ describe('validateEnv', () => {
     ['SHOPIFY_CALLBACK_URL', 'not-a-url'],
     ['SHOPIFY_CLIENT_SECRET', ''],
     ['COOKIE_SECRET', ''],
-    ['TOKEN_ENCRYPTION_KEY_ARN', ''],
-    [
-      'TOKEN_ENCRYPTION_KEY_ARN',
-      'arn:aws:kms:eu-north-1:111122223333:alias/commerce-intelligence-dev/store-tokens',
-    ],
-    ['TOKEN_ENCRYPTION_KEY_ARN', '1234abcd-12ab-34cd-56ef-1234567890ab'],
+    ['TOKEN_ENCRYPTION_KEY', ''],
+    ['TOKEN_ENCRYPTION_KEY', 'not base64!'],
+    ['TOKEN_ENCRYPTION_KEY', SIXTEEN_BYTE_KEY],
   ])('rejects an invalid %s and names it in the error', (name, value) => {
     expect(() =>
       validateEnv({ ...requiredAppVariables, [name]: value }),

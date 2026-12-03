@@ -2,7 +2,8 @@
 
 **Date:** 2026-12-01
 **Branch:** `feat/task-3.3-secure-credentials`
-**Status:** design agreed in chat on 2026-12-01; not yet built.
+**Status:** design agreed in chat on 2026-12-01; changed on 2026-12-03 to run only locally, with one
+key in `.env` instead of KMS (§4.0).
 **Spec:** `docs/Boris-ing.md`, section 5, Task 3.3 (lines 482–500); phase deliverables and acceptance
 criteria at lines 522–533; the seven general questions at lines 70–77.
 
@@ -16,21 +17,17 @@ chat and is marked **(Boris, decision N)**, with the alternatives he rejected. T
 
 Every installed store has a row in `store_credentials` holding its access token and refresh token as
 plain text. Anyone who can read that table can call Shopify as that store. This task encrypts both
-tokens before they reach MySQL, with a key that lives in AWS KMS and that only the app's running task
-may use, and ties every encrypted value to its own store, so that read-only access to the database
-reveals no usable credential (line 533).
+tokens before they reach MySQL, with one key kept in `.env`, and ties every encrypted value to its own
+store, so that read-only access to the database reveals no usable credential (line 533).
 
 ## 2. Goals, non-goals
 
 **Goals**
 
 - Every item of spec lines 484–500 traced to a decision (§4.1).
-- Both tokens encrypted with envelope encryption under a KMS key, each value bound to its store
-  (§4.2, §4.3).
-- Only the app's task may encrypt and decrypt; the migration task and the pipeline roles may not
-  (§4.3).
+- Both tokens encrypted with the `.env` key, each value bound to its store (§4.0).
 - No plain token in the table, the logs or an answer, proven by tests (§4.4, §4.6).
-- Store-bound access to the keys proven with two installed stores (§4.7).
+- Store-bound access to the keys proven by tests with two stores (§4.7).
 - The phase's security architecture document, with the key-rotation behaviour (§4.9).
 
 **Non-goals**
@@ -51,6 +48,27 @@ reveals no usable credential (line 533).
 - A package is added only on Boris's decision of package, version and alternatives.
 
 ## 4. Decisions
+
+### 4.0 The change of 2026-12-03
+
+**(Boris, decision 37)** The project runs only on Boris's Mac. Nothing runs in AWS and no paid service
+is used. Everything in AWS was deleted on 2026-12-02.
+
+Rejected: **AWS again for the deploy, the installs and the check of step 10**: the account has no
+credits left, and November's bill was 68.49 USD.
+
+**(Boris, decision 38)** One key in `.env`: `TOKEN_ENCRYPTION_KEY`, 32 random bytes in base64, made
+once with `openssl rand -base64 32`. The app refuses to start without it or with another length.
+`StoreTokenCipher` encrypts each token directly with it, the store id as the label (decision 20).
+
+Rejected: **per-store data keys locked by the `.env` key**: the main key sits in the same file as
+everything else, so the data keys add a class, a column and a step on every read for no protection.
+**A free KMS look-alike in Docker**: another container and a pretend AWS service for a home project.
+
+Decisions 37 and 38 replace decisions 1–5, 12, 13, 15, 21, 23, 29–31, 34 and 35, and the KMS part
+of decisions 6, 14, 22, 28, 32, 33 and 36. Decisions 7, 11 and 27 lose the encrypted data key: two
+columns. Decision 9's deleted rows, decision 10's two deploys, §5.4's migrations and steps 10 and 11
+of §6 assumed a deploy; they are decided when reached.
 
 ### 4.1 The spec traced
 
@@ -355,59 +373,42 @@ either way.
 src/token-encryption/   token-encryption.module.ts    TokenEncryptionModule
                         token-encryption.service.ts   TokenEncryptionService, StoreTokens, EncryptedStoreTokens
                         store-token-cipher.ts         StoreTokenCipher
-                        kms-data-key-client.ts        KmsDataKeyClient, DataKey, KMS_CLIENT
-src/config/             env.schema.ts                 TOKEN_ENCRYPTION_KEY_ARN
-src/database/schema/    store-credentials.ts          the three encrypted columns
+src/config/             env.schema.ts                 TOKEN_ENCRYPTION_KEY
+src/database/schema/    store-credentials.ts          the two encrypted columns
 src/database/migrations/                              §5.4
 src/stores/             stores.repository.ts          installStore's encrypt step, the encrypted columns
 src/installation/       installation.service.ts       installation.module.ts
 src/access-tokens/      access-tokens.service.ts      access-tokens.module.ts
-.env.example            TOKEN_ENCRYPTION_KEY_ARN
-test/                   e2e-setup.ts   kms-data-keys.ts   fake-kms-data-key-client.ts   credentials-rows.ts
+test/                   e2e-setup.ts   token-encryption-keys.ts   credentials-rows.ts
                         installation-rows.ts   installation.e2e-spec.ts   access-tokens.e2e-spec.ts
                         stores.repository.e2e-spec.ts   tenant-isolation.e2e-spec.ts
                         secret-leaks.e2e-spec.ts
-infra/lib/data/         create-token-encryption-key.ts   data-stack.ts   create-data-outputs.ts
-infra/lib/app/          app-stack.ts   create-task-definition.ts   resolve-app-container-environment.ts
-infra/bin/app.ts        the key passed from the data stack to the app stack
 docs/                   security-architecture.md   architecture.md
                         phase-2/task-2.2-design.md (the ERD and the store_credentials table)
                         phase-3/task-3.3-questions.md
 README.md   AGENTS.md
-package.json   package-lock.json   @aws-sdk/client-kms ^3.1182.0
 ```
+
+`.env.example` is out of git since 2026-12-03; `@aws-sdk/client-kms` was removed.
 
 Each source file has its unit spec beside it.
 
 ### 5.2 Encrypting and decrypting
 
-`TokenEncryptionService.encryptStoreTokens(storeId, { accessToken, refreshToken })`:
+`TokenEncryptionModule` builds `TokenEncryptionService` from the setting `TOKEN_ENCRYPTION_KEY`.
 
-1. `KmsDataKeyClient.generateDataKey(storeId)`: KMS `GenerateDataKey` with `KeyId` the setting's
-   ARN, `KeySpec: AES_256` and `EncryptionContext: { storeId: "<id>" }`; returns
-   `{ plainDataKey, encryptedDataKey }`, the second as base64.
-2. Each token: 12 random bytes as the starting value; AES-256-GCM with the plain data key and the
-   store id as the label; stored as base64 of starting value, then check value (16 bytes), then
-   encrypted text.
-3. The plain data key is overwritten with zeros, also when a step fails.
-4. Returns `{ encryptedDataKey, encryptedAccessToken, encryptedRefreshToken }`.
+`TokenEncryptionService.encryptStoreTokens(storeId, { accessToken, refreshToken })`: each token
+gets 12 random bytes as the starting value and AES-256-GCM with the key and the store id as the
+label; it is stored as base64 of starting value, then check value (16 bytes), then encrypted text.
+Returns `{ encryptedAccessToken, encryptedRefreshToken }`.
 
-`decryptStoreTokens(storeId, encrypted)`:
+`decryptStoreTokens(storeId, encrypted)`: each token unpacked and decrypted with the store id as the
+label; AES-GCM refuses a changed value, another store's label or another key. Returns
+`{ accessToken, refreshToken }`.
 
-1. `KmsDataKeyClient.decryptDataKey(storeId, encryptedDataKey)`: KMS `Decrypt` with the
-   `CiphertextBlob`, the same `EncryptionContext` and `KeyId` the setting's ARN.
-2. Each token unpacked and decrypted with the store id as the label; AES-GCM refuses a changed
-   value or another store's label.
-3. The plain data key is overwritten with zeros, also when a step fails.
-4. Returns `{ accessToken, refreshToken }`.
-
-A refusal at step 1 or 2 throws `Error`: "The keys of store <id> could not be decrypted. Check the
-cause: KMS failed, or a stored value was changed or copied from another store.", with the original
-error as its cause (§4.5, decisions 28 and 32; the wording is decision 33).
-
-`KMS_CLIENT` is AWS's `KMSClient`, created in `TokenEncryptionModule` with a request limit of 3
-seconds and the client's own three tries (decision 29); the region comes from the task's
-`AWS_REGION`.
+A refusal throws `Error`: "The keys of store <id> could not be decrypted. Check the cause: a stored
+value was changed or copied from another store, or TOKEN_ENCRYPTION_KEY changed.", with the original
+error as its cause.
 
 ### 5.3 The paths
 
@@ -424,7 +425,7 @@ seconds and the client's own three tries (decision 29); the region comes from th
   if it still holds the refused encrypted refresh token.
 
 Until the second deploy the encrypted columns are optional: the repository reads a row without an
-encrypted data key as no row, which `getStoreAccess` answers with `StoreMustAuthorizeError`. The
+encrypted access token as no row, which `getStoreAccess` answers with `StoreMustAuthorizeError`. The
 first deploy's code names its columns and never the plain ones, so the second deploy can remove them
 under it.
 
@@ -434,7 +435,7 @@ First deploy:
 
 | File | Change |
 | --- | --- |
-| `0010_add_store_credentials_encrypted_tokens.sql` | add the three `varchar(512)` columns, optional |
+| `0010_add_store_credentials_encrypted_tokens.sql` | add the two `varchar(512)` columns, optional |
 | `0011_allow_null_store_credentials_plain_tokens.sql` | `access_token`, `refresh_token` optional |
 | `0012_delete_store_credentials_plain_rows.sql` | custom: delete every row |
 
@@ -443,74 +444,47 @@ Second deploy:
 | File | Change |
 | --- | --- |
 | `0013_delete_store_credentials_without_encrypted_tokens.sql` | custom: delete rows the old image wrote during the first deploy |
-| `0014_require_store_credentials_encrypted_tokens.sql` | the three columns required |
+| `0014_require_store_credentials_encrypted_tokens.sql` | the two columns required |
 | `0015_drop_store_credentials_plain_tokens.sql` | remove `access_token`, `refresh_token` |
 
 The ERD in the Task 2.2 design doc changes with each deploy; `erd.spec.ts` fails until it does.
 
 ### 5.5 Infrastructure
 
-- **Data stack.** `createTokenEncryptionKey(scope, config)`: a symmetric KMS key with rotation every
-  365 days, a pending window of 30 days, removal policy `DESTROY` (deletion scheduled when the stack
-  goes), the default key policy, and the alias `alias/commerce-intelligence-<stage>/store-tokens`.
-  The stack exposes it as `tokenEncryptionKey`; the output `TokenEncryptionKeyArn`.
-- **App stack.** It receives the key from the data stack. `createTaskDefinition` grants the task
-  role `kms:GenerateDataKey` and `kms:Decrypt` on the key, and
-  `resolveAppContainerEnvironment` adds `TOKEN_ENCRYPTION_KEY_ARN`.
-- **Migration stack.** No change: no setting, no grant.
-- About 1 USD a month for the key, plus 0.03 USD per 10,000 calls.
+None (decision 37).
 
 ### 5.6 Errors
 
 | Case | Error | Status |
 | --- | --- | --- |
-| no row, or a row without an encrypted data key | `StoreMustAuthorizeError` | 409 |
-| wrong label, changed value, KMS refusal | `Error` naming the store | 500 |
-| KMS answer without a key | `Error` naming the store and the field | 500 |
-| KMS unreachable after three tries | `Error` from AWS's client | 500 |
-
-When decrypting, the errors of the last two rows reach the caller as the cause of the `Error` naming
-the store (decision 32).
+| no row, or a row without an encrypted access token | `StoreMustAuthorizeError` | 409 |
+| wrong label, changed value, another key | `Error` naming the store | 500 |
+| missing or wrong-length `TOKEN_ENCRYPTION_KEY` | the app does not start | none |
 
 ### 5.7 The check on the deployed app
 
-1. Boris installs the app on `commerce-intelligence-dev-1` and `commerce-intelligence-dev-2`; the
-   store ids are read from the `store installed` log lines.
-2. On his word, the Task 3.2 check run for each store, as in the 3.2 design doc, §5.6.
-3. The KMS events, read only:
-
-```bash
-aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventSource,AttributeValue=kms.amazonaws.com
-```
-
-Each `GenerateDataKey` and `Decrypt` shows the app's task role and `encryptionContext.storeId`.
+Dropped (decision 37).
 
 ### 5.8 What the specs prove
 
-- `kms-data-key-client.spec.ts`: the exact `GenerateDataKey` and `Decrypt` requests (key ARN, key
-  spec, encryption context); the plain key and the base64 encrypted key returned; the plain key
-  returned over KMS's own bytes, so zeroing it leaves no copy; an answer without a key refused with
-  the store named.
-- `token-encryption.service.spec.ts`: a round trip for both tokens; a fresh data key on every call;
-  tokens copied from another store and a changed data key refused with the store named; a KMS
-  failure refused with the store named and the KMS error as its cause; the plain data key zeroed,
-  also after a refused decryption.
+- `env.schema.spec.ts`: `TOKEN_ENCRYPTION_KEY` refused when empty, not base64, or not 32 bytes.
+- `token-encryption.service.spec.ts`: a round trip for both tokens; tokens copied from another store
+  refused with the store named; tokens encrypted under another key refused with the cipher error as
+  the cause.
+- `repository-modules.e2e-spec.ts`: the app hands out `TokenEncryptionService`.
 - `store-token-cipher.spec.ts`: a round trip; fresh starting values on every call; a changed value
   and another store's label refused.
 - `store-credentials.spec.ts`: the columns and types of §4.4.
 - `stores.repository.e2e-spec.ts`: `installStore` calls the step with the new store's id inside the
-  transaction; a failing step writes nothing; a row without an encrypted data key reads as none;
+  transaction; a failing step writes nothing; a row without an encrypted access token reads as none;
   `deleteStoreCredentials` matches the encrypted refresh token.
 - `installation.e2e-spec.ts`, `access-tokens.e2e-spec.ts`: the install writes encrypted values only,
-  and `getStoreAccess` and the refresh return the plain token through the fake KMS client.
+  and `getStoreAccess` and the refresh return the plain token.
 - `tenant-isolation.e2e-spec.ts` (line 528): with two installed stores, one store's id never reads,
   refreshes or deletes the other's keys; a value copied into the other's row fails to decrypt; an
   uninstall removes only its own store.
 - `secret-leaks.e2e-spec.ts` (line 496): a failing credential write and a full install leave no plain
   token in any captured log line or answer.
-- Infrastructure: the key's rotation, window, removal policy and alias; the task role's two actions
-  on the key and nothing more; the setting in the app's task definition only; the migration task
-  definition unchanged.
 
 ## 6. Build order
 
@@ -518,31 +492,27 @@ One piece at a time. Each piece: show the failing spec in chat → approval → 
 show the implementation in chat → approval → write it → run it green → run the whole gate.
 
 1. Branch `feat/task-3.3-secure-credentials`; this document.
-2. `@aws-sdk/client-kms`; `TOKEN_ENCRYPTION_KEY_ARN` in the schema, `.env.example`,
-   `test/e2e-setup.ts`.
-3. `KmsDataKeyClient`.
-4. `TokenEncryptionService`, `TokenEncryptionModule`.
+2. `@aws-sdk/client-kms` and `TOKEN_ENCRYPTION_KEY_ARN`; replaced in step 4.
+3. `KmsDataKeyClient`; removed in step 4.
+4. `TokenEncryptionService`, `TokenEncryptionModule`; the switch to `TOKEN_ENCRYPTION_KEY`
+   (decision 38).
 5. The first deploy's migrations 0010–0012; the table spec; the ERD.
 6. `StoresRepository` on the encrypted columns; its e2e spec.
-7. `InstallationService` and `AccessTokensService`; the fake KMS client; the install and access-token
-   e2e specs; `tenant-isolation.e2e-spec.ts`; `secret-leaks.e2e-spec.ts`.
-8. The key in the data stack; the grant and the setting in the app stack.
+7. `InstallationService` and `AccessTokensService`; the install and access-token e2e specs;
+   `tenant-isolation.e2e-spec.ts`; `secret-leaks.e2e-spec.ts`.
+8. Dropped (decision 37).
 9. `docs/security-architecture.md`, `docs/architecture.md`, the README, `AGENTS.md`.
-10. Gate; push; the pull request; checks green; Boris merges, which deploys. Boris installs both
-    stores; on his word, the check run; the CloudTrail events read (§5.7).
-11. The second pull request: migrations 0013–0015; the schema, the ERD and the code without the
-    optional columns; merged by Boris, deployed.
+10. Gate; push; the pull request. The rest is decided when reached (§4.0).
+11. Decided when reached (§4.0).
 12. The questions doc, Boris answering one question at a time.
 
 Commits happen when Boris says so.
 
 ## 7. Done when
 
-- `npm test`, `npm run test:e2e`, `npm run typecheck`, `npm run lint`, `npm run format:check` and
-  `npm run infra:check` pass.
+- `npm test`, `npm run test:e2e`, `npm run typecheck`, `npm run lint` and `npm run format:check`
+  pass.
 - Every §5.8 proof is a passing test.
-- Both development stores install again, the check run passes for both, and CloudTrail shows each
-  store's own id on its KMS calls.
-- `store_credentials` holds no plain token column after the second deploy.
+- `store_credentials` holds no plain token column.
 - `docs/security-architecture.md`, `docs/architecture.md`, the README, `AGENTS.md` and the
   questions doc are updated.
